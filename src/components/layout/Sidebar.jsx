@@ -16,7 +16,9 @@ const NAV = [
   { to: '/returns', label: 'Returns', icon: IconReturn },
   { to: '/vendors', label: 'Vendors', icon: IconTruck },
   { to: '/expenses', label: 'Expenses', icon: IconBook, adminOnly: true },
+  { to: '/salaries', label: 'Salaries', icon: IconSalary, adminOnly: true },
   { to: '/commissions', label: 'Commissions', icon: IconPercent, adminOnly: true },
+  { to: '/events', label: 'Events', icon: IconBell },
   { to: '/reports', label: 'Reports', icon: IconChart },
 ];
 
@@ -175,6 +177,22 @@ function IconBook() {
     <Ico>
       <path d="M5 5h11a3 3 0 013 3v12H8a3 3 0 00-3 3V5z" />
       <path d="M5 20a3 3 0 013-3h14" />
+    </Ico>
+  );
+}
+function IconSalary() {
+  return (
+    <Ico>
+      <rect x="4" y="6" width="16" height="12" rx="1" />
+      <path d="M8 10h8M8 14h5" />
+    </Ico>
+  );
+}
+function IconBell() {
+  return (
+    <Ico>
+      <path d="M6 9a6 6 0 0112 0c0 7 3 7 3 7H3s3 0 3-7" />
+      <path d="M10 19a2 2 0 004 0" />
     </Ico>
   );
 }

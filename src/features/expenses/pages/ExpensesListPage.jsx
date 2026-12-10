@@ -6,9 +6,11 @@ import {
   Input,
   Modal,
   PageHeader,
+  PrintButton,
   SearchableSelect,
   Select,
   Spinner,
+  StatCard,
   Table,
   Tabs,
   Textarea,
@@ -17,9 +19,12 @@ import { useDateRangeFilter } from '../../../hooks/useDateRangeFilter';
 import { useToast } from '../../../hooks/useToast';
 import { formatCurrency, formatDate, todayKey } from '../../../utils/formatters';
 import { getSalesmen } from '../../salesmen/salesmenService';
+import {
+  addExpenseCategory,
+  getExpenseCategories,
+  saveExpenseCategories,
+} from '../expenseCategoryService';
 import { addOfficeExpense, addSalesmanExpense, getOfficeExpenses, getSalesmanExpenses } from '../expenseService';
-
-const SUGGESTIONS = ['Fuel', 'Rent', 'Utilities', 'Wages', 'Packing', 'Transport', 'Misc'];
 
 export function ExpensesListPage() {
   const profile = useSelector((s) => s.auth.profile);
@@ -38,9 +43,13 @@ export function ExpensesListPage() {
   const [office, setOffice] = useState([]);
   const [salesmanRows, setSalesmanRows] = useState([]);
   const [salesmen, setSalesmen] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
+  const [catsOpen, setCatsOpen] = useState(false);
   const [category, setCategory] = useState('');
+  const [newCat, setNewCat] = useState('');
+  const [editCats, setEditCats] = useState([]);
   const [amount, setAmount] = useState('');
   const [source, setSource] = useState('cash');
   const [notes, setNotes] = useState('');
@@ -55,14 +64,16 @@ export function ExpensesListPage() {
 
   async function reload() {
     setLoading(true);
-    const [o, s, men] = await Promise.all([
+    const [o, s, men, cats] = await Promise.all([
       getOfficeExpenses(),
       getSalesmanExpenses(),
       getSalesmen({ activeOnly: true }),
+      getExpenseCategories(),
     ]);
     setOffice(o);
     setSalesmanRows(s);
     setSalesmen(men);
+    setCategories(cats);
     setLoading(false);
   }
 
@@ -91,21 +102,92 @@ export function ExpensesListPage() {
     [salesmanRows, inRange, filterCategory, filterSalesman],
   );
 
-  const cats = [...new Set([...(tab === 'office' ? office : salesmanRows).map((r) => r.category)])];
+  const allInRange = useMemo(() => {
+    const officeRows = office
+      .filter((r) => inRange(r.date))
+      .map((r) => ({ ...r, scope: 'office' }));
+    const salesman = salesmanRows
+      .filter((r) => inRange(r.date))
+      .map((r) => ({ ...r, scope: 'salesman' }));
+    return [...officeRows, ...salesman];
+  }, [office, salesmanRows, inRange]);
+
+  const byCategory = useMemo(() => {
+    const map = {};
+    for (const r of allInRange) {
+      if (filterCategory && r.category !== filterCategory) continue;
+      const key = r.category || 'Uncategorized';
+      if (!map[key]) map[key] = { category: key, amount: 0, count: 0, office: 0, salesman: 0 };
+      map[key].amount += Number(r.amount || 0);
+      map[key].count += 1;
+      if (r.scope === 'office') map[key].office += Number(r.amount || 0);
+      else map[key].salesman += Number(r.amount || 0);
+    }
+    return Object.values(map).sort((a, b) => b.amount - a.amount);
+  }, [allInRange, filterCategory]);
+
+  const totalInView = useMemo(() => {
+    if (tab === 'byCategory') return byCategory.reduce((s, r) => s + r.amount, 0);
+    const rows = tab === 'office' ? officeFiltered : salesmanFiltered;
+    return rows.reduce((s, r) => s + Number(r.amount || 0), 0);
+  }, [tab, byCategory, officeFiltered, salesmanFiltered]);
+
+  const filterOptions = useMemo(() => {
+    const used = [...office, ...salesmanRows].map((r) => r.category).filter(Boolean);
+    return [...new Set([...categories, ...used])].sort((a, b) => a.localeCompare(b));
+  }, [categories, office, salesmanRows]);
 
   return (
     <div>
       <PageHeader
         title="Expenses"
-        subtitle="Office expenses from office money; salesman expenses from that salesman’s cash/bank."
-        actions={<Button onClick={() => setOpen(true)}>Add expense</Button>}
+        subtitle="Office / salesman money, editable categories, and category-wise totals for any period."
+        actions={
+          <>
+            <PrintButton
+              title="Expenses"
+              subtitle={`${fromStart ? 'From start' : formatDate(start)} → ${formatDate(end)} · Total ${formatCurrency(totalInView)}`}
+              rows={
+                tab === 'byCategory'
+                  ? byCategory
+                  : tab === 'office'
+                    ? officeFiltered
+                    : salesmanFiltered
+              }
+              columns={
+                tab === 'byCategory'
+                  ? [
+                      { header: 'Category', value: (r) => r.category },
+                      { header: 'Count', value: (r) => r.count },
+                      { header: 'Office', value: (r) => formatCurrency(r.office) },
+                      { header: 'Salesman', value: (r) => formatCurrency(r.salesman) },
+                      { header: 'Total', value: (r) => formatCurrency(r.amount) },
+                    ]
+                  : [
+                      { header: 'Date', value: (r) => formatDate(r.date) },
+                      { header: 'Category', value: (r) => r.category },
+                      ...(tab === 'salesman'
+                        ? [{ header: 'Salesman', value: (r) => r.salesmanName }]
+                        : [{ header: 'Source', value: (r) => r.source }]),
+                      { header: 'Amount', value: (r) => formatCurrency(r.amount) },
+                      { header: 'Notes', value: (r) => r.notes || '—' },
+                    ]
+              }
+            />
+            <Button variant="secondary" onClick={() => { setEditCats([...categories]); setCatsOpen(true); }}>
+              Edit categories
+            </Button>
+            <Button onClick={() => setOpen(true)}>Add expense</Button>
+          </>
+        }
       />
       <Tabs
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'office', label: 'Office expenses' },
-          { id: 'salesman', label: 'Salesman expenses' },
+          { id: 'office', label: 'Office' },
+          { id: 'salesman', label: 'Salesman' },
+          { id: 'byCategory', label: 'By category' },
         ]}
       />
       <div className="my-4 grid gap-3 md:grid-cols-4">
@@ -119,19 +201,24 @@ export function ExpensesListPage() {
           onFromStart={setFromStart}
           onThisMonth={setThisMonth}
         />
-        <Select value={filterCategory} onChange={(e) => setFilterCategory(e.target.value)} placeholder="All categories">
-          {cats.map((c) => (
+        <Select
+          value={filterCategory}
+          onChange={(e) => setFilterCategory(e.target.value)}
+          placeholder="All categories"
+        >
+          {filterOptions.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
         </Select>
-        {tab === 'office' ? (
+        {tab === 'office' && (
           <Select value={filterSource} onChange={(e) => setFilterSource(e.target.value)} placeholder="All sources">
             <option value="cash">Cash</option>
             <option value="bank">Bank</option>
           </Select>
-        ) : (
+        )}
+        {tab === 'salesman' && (
           <Select value={filterSalesman} onChange={(e) => setFilterSalesman(e.target.value)} placeholder="All salesmen">
             {salesmen.map((s) => (
               <option key={s.id} value={s.id}>
@@ -141,8 +228,33 @@ export function ExpensesListPage() {
           </Select>
         )}
       </div>
+
+      <div className="mb-4 max-w-xs">
+        <StatCard
+          label={filterCategory ? `${filterCategory} (period)` : 'Total in period'}
+          value={formatCurrency(totalInView)}
+          accent="warn"
+        />
+      </div>
+
       {loading ? (
         <Spinner />
+      ) : tab === 'byCategory' ? (
+        <Table
+          rows={byCategory}
+          empty="No expenses in this period."
+          columns={[
+            { key: 'category', header: 'Category' },
+            { key: 'count', header: 'Entries' },
+            { key: 'office', header: 'Office', render: (r) => formatCurrency(r.office) },
+            { key: 'salesman', header: 'Salesman', render: (r) => formatCurrency(r.salesman) },
+            {
+              key: 'amount',
+              header: 'Total',
+              render: (r) => <span className="font-medium">{formatCurrency(r.amount)}</span>,
+            },
+          ]}
+        />
       ) : tab === 'office' ? (
         <Table
           rows={officeFiltered}
@@ -164,28 +276,51 @@ export function ExpensesListPage() {
             { key: 'salesmanName', header: 'Salesman' },
             { key: 'category', header: 'Category' },
             { key: 'amount', header: 'Amount', render: (r) => formatCurrency(r.amount) },
-            {
-              key: 'paidFrom',
-              header: 'From',
-              render: (r) => r.paidFrom || '—',
-            },
+            { key: 'paidFrom', header: 'From', render: (r) => r.paidFrom || '—' },
             { key: 'notes', header: 'Notes', render: (r) => r.notes || '—' },
           ]}
         />
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title={`Add ${tab} expense`}>
+
+      <Modal open={open} onClose={() => setOpen(false)} title={`Add ${tab === 'salesman' ? 'salesman' : 'office'} expense`}>
         <div className="space-y-3">
-          <Input
+          <Select
             label="Category"
-            list="exp-cats"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-          />
-          <datalist id="exp-cats">
-            {SUGGESTIONS.map((s) => (
-              <option key={s} value={s} />
+            hint="Manage list via Edit categories"
+          >
+            <option value="">Select…</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
             ))}
-          </datalist>
+          </Select>
+          <div className="flex gap-2">
+            <Input
+              label="Or type new category"
+              value={newCat}
+              onChange={(e) => setNewCat(e.target.value)}
+            />
+            <Button
+              variant="secondary"
+              className="mt-6"
+              onClick={async () => {
+                try {
+                  const next = await addExpenseCategory(newCat, profile?.email);
+                  setCategories(next);
+                  setCategory(newCat.trim());
+                  setNewCat('');
+                  toast('Category added', 'success');
+                } catch (err) {
+                  toast(err.message, 'danger');
+                }
+              }}
+            >
+              Add
+            </Button>
+          </div>
           {tab === 'salesman' && (
             <>
               <SearchableSelect
@@ -215,14 +350,9 @@ export function ExpensesListPage() {
             onChange={(e) => setAmount(e.target.value)}
           />
           <Select
-            label={tab === 'office' ? 'From office' : 'From salesman'}
+            label={tab === 'salesman' ? 'From salesman' : 'From office'}
             value={source}
             onChange={(e) => setSource(e.target.value)}
-            hint={
-              tab === 'office'
-                ? 'Deducts from office cash or bank.'
-                : 'Deducts from this salesman’s cash or bank in hand.'
-            }
           >
             <option value="cash">Cash</option>
             <option value="bank">Bank</option>
@@ -236,26 +366,29 @@ export function ExpensesListPage() {
             <Button
               loading={saving}
               onClick={async () => {
-                if (!category.trim() || !amount) return toast('Category and amount required', 'danger');
-                if (tab === 'salesman' && !salesmanId) {
-                  return toast('Select a salesman', 'danger');
-                }
+                const cat = (category || newCat).trim();
+                if (!cat || !amount) return toast('Category and amount required', 'danger');
+                if (tab === 'salesman' && !salesmanId) return toast('Select a salesman', 'danger');
                 setSaving(true);
                 try {
-                  if (tab === 'office') {
-                    await addOfficeExpense(
-                      { category, amount, source, date, notes },
+                  if (newCat.trim() && !categories.includes(newCat.trim())) {
+                    await addExpenseCategory(newCat, profile?.email);
+                  }
+                  if (tab === 'salesman') {
+                    await addSalesmanExpense(
+                      { salesmanId, category: cat, amount, date, notes, paidFrom: source },
                       profile?.email,
                     );
                   } else {
-                    await addSalesmanExpense(
-                      { salesmanId, category, amount, date, notes, paidFrom: source },
+                    await addOfficeExpense(
+                      { category: cat, amount, source, date, notes },
                       profile?.email,
                     );
                   }
                   toast('Expense added', 'success');
                   setOpen(false);
                   setCategory('');
+                  setNewCat('');
                   setAmount('');
                   setNotes('');
                   reload();
@@ -269,6 +402,48 @@ export function ExpensesListPage() {
               Save
             </Button>
           </div>
+        </div>
+      </Modal>
+
+      <Modal open={catsOpen} onClose={() => setCatsOpen(false)} title="Edit expense categories">
+        <div className="space-y-3">
+          <p className="text-sm text-ink-500">Add, rename, or remove. Used when recording expenses.</p>
+          {editCats.map((c, i) => (
+            <div key={i} className="flex gap-2">
+              <Input
+                value={c}
+                onChange={(e) => {
+                  const next = [...editCats];
+                  next[i] = e.target.value;
+                  setEditCats(next);
+                }}
+              />
+              <Button
+                variant="ghost"
+                onClick={() => setEditCats(editCats.filter((_, idx) => idx !== i))}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+          <Button variant="secondary" onClick={() => setEditCats([...editCats, ''])}>
+            + Add row
+          </Button>
+          <Button
+            className="w-full"
+            onClick={async () => {
+              try {
+                const next = await saveExpenseCategories(editCats, profile?.email);
+                setCategories(next);
+                setCatsOpen(false);
+                toast('Categories saved', 'success');
+              } catch (err) {
+                toast(err.message, 'danger');
+              }
+            }}
+          >
+            Save categories
+          </Button>
         </div>
       </Modal>
     </div>

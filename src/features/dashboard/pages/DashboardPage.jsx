@@ -4,6 +4,7 @@ import { Badge, DatePicker, PageHeader, Spinner, StatCard, Table } from '../../.
 import { useDateRangeFilter } from '../../../hooks/useDateRangeFilter';
 import { useToast } from '../../../hooks/useToast';
 import { formatCurrency, formatDate } from '../../../utils/formatters';
+import { getEvents, sortUpcoming } from '../../events/eventsService';
 import { getDashboardSummary } from '../dashboardService';
 
 export function DashboardPage() {
@@ -18,6 +19,7 @@ export function DashboardPage() {
     setThisMonth,
   } = useDateRangeFilter();
   const [data, setData] = useState(null);
+  const [reminders, setReminders] = useState([]);
   const [loading, setLoading] = useState(true);
   const toast = useToast();
 
@@ -28,6 +30,12 @@ export function DashboardPage() {
       .catch((e) => toast(e.message, 'danger'))
       .finally(() => setLoading(false));
   }, [range.start, range.end, range.fromStart]);
+
+  useEffect(() => {
+    getEvents()
+      .then((list) => setReminders(sortUpcoming(list).slice(0, 5)))
+      .catch(() => setReminders([]));
+  }, []);
 
   if (loading && !data) return <Spinner label="Loading overview…" />;
   if (!data) return null;
@@ -47,6 +55,28 @@ export function DashboardPage() {
           hint="All shops — current udhar balance"
         />
       </div>
+
+      {reminders.length > 0 && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50/80 p-4">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <h2 className="font-heading text-base text-ink-900">Reminders</h2>
+            <Link className="text-sm text-brand-700 hover:underline" to="/events">
+              All events
+            </Link>
+          </div>
+          <ul className="space-y-1.5 text-sm">
+            {reminders.map((e) => (
+              <li key={e.id} className="flex flex-wrap items-center gap-2">
+                <Badge tone={e.overdue ? 'danger' : e.isToday ? 'warn' : 'teal'}>
+                  {e.overdue ? 'Overdue' : e.isToday ? 'Today' : formatDate(e.date)}
+                </Badge>
+                <span className="font-medium text-ink-800">{e.title}</span>
+                {e.time ? <span className="text-ink-500">{e.time}</span> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="mb-4 max-w-md">
         <DatePicker
