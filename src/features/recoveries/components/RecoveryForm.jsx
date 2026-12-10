@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSelector } from 'react-redux';
-import { Button, Input, SearchableSelect, Select } from '../../../components/ui';
+import { Button, Input, SearchableSelect, Select, Textarea } from '../../../components/ui';
 import { formatCurrency, todayKey } from '../../../utils/formatters';
 import { getClients } from '../../clients/clientsService';
 import { getSalesmen } from '../../salesmen/salesmenService';
@@ -15,6 +15,7 @@ export function RecoveryForm({ initial = {}, onCreated }) {
     salesmanId: initial.salesmanId || '',
     amount: '',
     paymentMode: 'cash',
+    notes: '',
     date: todayKey(),
   });
   const [confirmOver, setConfirmOver] = useState(false);
@@ -109,6 +110,12 @@ export function RecoveryForm({ initial = {}, onCreated }) {
         type="date"
         value={form.date}
         onChange={(e) => setForm({ ...form, date: e.target.value })}
+      />
+      <Textarea
+        label="Notes"
+        value={form.notes}
+        hint={form.paymentMode === 'bank' ? 'Useful for POS ref / transfer ID' : 'Optional'}
+        onChange={(e) => setForm({ ...form, notes: e.target.value })}
       />
       {error && <p className="text-sm text-danger">{error}</p>}
       <Button className="w-full" loading={saving} onClick={submit}>

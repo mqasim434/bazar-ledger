@@ -99,6 +99,12 @@ export function DashboardPage() {
               : 'Current salesman advances'
           }
         />
+        <StatCard
+          label="Expenses (range)"
+          value={formatCurrency(data.totalExpense)}
+          accent="warn"
+          hint={`Office ${formatCurrency(data.officeExpense)} · Salesmen ${formatCurrency(data.salesmanExpense)}`}
+        />
       </div>
 
       <h2 className="mb-2 font-heading text-lg">Salesmen</h2>

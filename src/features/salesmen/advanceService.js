@@ -72,6 +72,40 @@ export async function clearSalesmanAdvance(salesmanId, reason, addedBy) {
   });
 }
 
+/**
+ * Reduce advance balance (minus). Amount must be > 0 and ≤ current advance.
+ */
+export async function reduceSalesmanAdvance(data, addedBy) {
+  const amount = roundMoney(data.amount);
+  if (amount <= 0) throw new Error('Amount must be greater than zero.');
+  const db = requireDb();
+
+  await runTransaction(db, async (tx) => {
+    const salesmanRef = doc(db, 'salesmen', data.salesmanId);
+    const snap = await tx.get(salesmanRef);
+    if (!snap.exists()) throw new Error('Salesman not found.');
+    const salesman = snap.data();
+    const current = roundMoney(Number(salesman.advanceBalance || 0));
+    if (amount > current + 0.001) {
+      throw new Error(`Cannot reduce more than current advance (${current}).`);
+    }
+    tx.update(salesmanRef, {
+      advanceBalance: roundMoney(current - amount),
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(doc(collection(db, 'salesmanAdvances')), {
+      salesmanId: data.salesmanId,
+      salesmanName: salesman.name,
+      amount: -amount,
+      type: 'reduced',
+      date: data.date,
+      notes: data.notes || 'Advance reduced',
+      addedBy: addedBy || null,
+      createdAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function getAdvancesBySalesman(salesmanId) {
   const q = query(
     collection(requireDb(), 'salesmanAdvances'),

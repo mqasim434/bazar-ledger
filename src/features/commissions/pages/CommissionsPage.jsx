@@ -263,13 +263,16 @@ export function CommissionsPage() {
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-2">
+                <p className="text-sm font-medium text-ink-700">
+                  Pay commission · pending {formatCurrency(detail.remainingBalance)}
+                </p>
                 <Input
-                  label="Record payment"
+                  label="Amount to pay now"
                   type="number"
                   min="0"
                   step="0.01"
                   value={pay}
-                  hint={`Max ${formatCurrency(detail.remainingBalance)}`}
+                  hint={`Remaining after this pay will update here (max ${formatCurrency(detail.remainingBalance)})`}
                   onChange={(e) => setPay(e.target.value)}
                 />
                 <Button
@@ -277,6 +280,10 @@ export function CommissionsPage() {
                   onClick={async () => {
                     try {
                       const amount = Number(pay);
+                      if (!(amount > 0)) {
+                        toast('Enter a payment amount.', 'danger');
+                        return;
+                      }
                       if (amount > Number(detail.remainingBalance || 0)) {
                         toast(
                           `Payment cannot exceed remaining commission (${formatCurrency(detail.remainingBalance)}).`,
@@ -285,7 +292,10 @@ export function CommissionsPage() {
                         return;
                       }
                       await recordCommissionPayment(detail.id, pay, profile?.email);
-                      toast('Payment recorded', 'success');
+                      toast(
+                        `Paid ${formatCurrency(amount)}. Remaining will show on the run.`,
+                        'success',
+                      );
                       setPay('');
                       setDetail(null);
                       reload();
@@ -294,7 +304,7 @@ export function CommissionsPage() {
                     }
                   }}
                 >
-                  Pay
+                  Pay commission
                 </Button>
               </div>
               <div className="space-y-2">

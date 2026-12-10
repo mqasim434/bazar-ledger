@@ -24,6 +24,7 @@ import {
   confirmBankRecovery,
   getRecoveries,
   markRecoveryReceiptSent,
+  rejectBankRecovery,
 } from '../recoveryService';
 
 export function RecoveriesListPage() {
@@ -76,6 +77,11 @@ export function RecoveriesListPage() {
     [rows, inRange, clientId, salesmanId, mode, bankFilter],
   );
 
+  const totalAmount = useMemo(
+    () => filtered.reduce((s, r) => s + (r.bankStatus === 'rejected' ? 0 : Number(r.amount || 0)), 0),
+    [filtered],
+  );
+
   return (
     <div>
       <PageHeader
@@ -85,7 +91,7 @@ export function RecoveriesListPage() {
           <>
             <PrintButton
               title="Recoveries"
-              subtitle={`${fromStart ? 'From start' : formatDate(start)} → ${formatDate(end)}`}
+              subtitle={`${fromStart ? 'From start' : formatDate(start)} → ${formatDate(end)} · Total ${formatCurrency(totalAmount)}`}
               rows={filtered}
               columns={[
                 { header: 'Date', value: (r) => formatDate(r.date) },
@@ -94,12 +100,16 @@ export function RecoveriesListPage() {
                 { header: 'Amount', value: (r) => formatCurrency(r.amount) },
                 { header: 'Mode', value: (r) => r.paymentMode },
                 { header: 'Bank status', value: (r) => r.bankStatus || '—' },
+                { header: 'Notes', value: (r) => r.notes || '—' },
               ]}
             />
             <Button onClick={() => setOpen(true)}>New recovery</Button>
           </>
         }
       />
+      <p className="mb-3 text-sm text-ink-500">
+        Total in view (excl. rejected): <span className="font-medium text-ink-900">{formatCurrency(totalAmount)}</span>
+      </p>
       <div className="mb-4 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
         <DatePicker
           mode="range"
@@ -136,6 +146,7 @@ export function RecoveriesListPage() {
         >
           <option value="pending">Pending confirm</option>
           <option value="confirmed">Confirmed</option>
+          <option value="rejected">Rejected</option>
         </Select>
       </div>
       {loading ? (
@@ -156,7 +167,15 @@ export function RecoveriesListPage() {
               ),
             },
             { key: 'salesmanName', header: 'Salesman' },
-            { key: 'amount', header: 'Amount', render: (r) => formatCurrency(r.amount) },
+            {
+              key: 'amount',
+              header: 'Amount',
+              render: (r) => (
+                <span className={r.bankStatus === 'rejected' ? 'text-danger line-through' : undefined}>
+                  {formatCurrency(r.amount)}
+                </span>
+              ),
+            },
             {
               key: 'paymentMode',
               header: 'Mode',
@@ -169,36 +188,64 @@ export function RecoveriesListPage() {
               header: 'Bank',
               render: (r) =>
                 r.paymentMode === 'bank' ? (
-                  <Badge tone={r.bankStatus === 'confirmed' ? 'confirmed' : 'pending'}>
+                  <Badge
+                    tone={
+                      r.bankStatus === 'confirmed'
+                        ? 'confirmed'
+                        : r.bankStatus === 'rejected'
+                          ? 'rejected'
+                          : 'pending'
+                    }
+                  >
                     {r.bankStatus || 'pending'}
                   </Badge>
                 ) : (
                   '—'
                 ),
             },
+            { key: 'notes', header: 'Notes', render: (r) => r.notes || r.rejectReason || '—' },
             {
               key: 'actions',
               header: '',
               render: (r) => (
-                <div className="flex gap-1">
+                <div className="flex flex-wrap gap-1">
                   <Button size="sm" variant="ghost" onClick={() => setReceipt(r)}>
-                    Receipt
+                    Print
                   </Button>
                   {isAdmin && r.paymentMode === 'bank' && r.bankStatus === 'pending' && (
-                    <Button
-                      size="sm"
-                      onClick={async () => {
-                        try {
-                          await confirmBankRecovery(r.id, profile?.email);
-                          toast('Bank recovery confirmed → office bank', 'success');
-                          reload();
-                        } catch (err) {
-                          toast(err.message, 'danger');
-                        }
-                      }}
-                    >
-                      Confirm bank
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={async () => {
+                          try {
+                            await confirmBankRecovery(r.id, profile?.email);
+                            toast('Bank recovery confirmed → office bank', 'success');
+                            reload();
+                          } catch (err) {
+                            toast(err.message, 'danger');
+                          }
+                        }}
+                      >
+                        Confirm
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={async () => {
+                          const reason = window.prompt('Reject reason (optional)');
+                          if (reason === null) return;
+                          try {
+                            await rejectBankRecovery(r.id, reason, profile?.email);
+                            toast('Rejected — client balance restored, salesman bank reversed', 'success');
+                            reload();
+                          } catch (err) {
+                            toast(err.message, 'danger');
+                          }
+                        }}
+                      >
+                        Reject
+                      </Button>
+                    </>
                   )}
                 </div>
               ),

@@ -11,7 +11,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { requireDb } from '../../config/firebase';
-import { calcProportionalAmount, roundMoney, roundYards } from '../../utils/calculations';
+import { calcProportionalAmount, calcStockValue, roundMoney, roundYards } from '../../utils/calculations';
 import { docToEntity, docsToEntities } from '../../utils/firestore';
 import { salesmanInventoryId } from '../inventory/stockIssueService';
 
@@ -110,16 +110,18 @@ export async function confirmReturn(returnId, reviewedBy) {
       });
     }
 
-    tx.update(salesmanRef, {
+    // Stock goes back to salesman inventory only — not office main stock.
+    const salesmanUpdate = {
       inventoryValue: roundMoney(Number(salesman.inventoryValue || 0) + restoredValue),
       totalSales: roundMoney(Number(salesman.totalSales || 0) - refund),
-      // Assumption (confirm with business): cash-sale returns refund from salesman cashInHand.
-      cashInHand:
-        txn.paymentType === 'cash'
-          ? roundMoney(Number(salesman.cashInHand || 0) - refund)
-          : Number(salesman.cashInHand || 0),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (txn.paymentType === 'cash') {
+      const fromBank = txn.cashMode === 'bank';
+      const field = fromBank ? 'bankInHand' : 'cashInHand';
+      salesmanUpdate[field] = roundMoney(Number(salesman[field] || 0) - refund);
+    }
+    tx.update(salesmanRef, salesmanUpdate);
 
     const clientUpdate = {
       totalPurchase: roundMoney(Number(client.totalPurchase || 0) - refund),
@@ -138,8 +140,82 @@ export async function confirmReturn(returnId, reviewedBy) {
     });
     tx.update(returnRef, {
       status: 'confirmed',
+      refundAmount: refund,
       reviewedBy: reviewedBy || null,
       reviewedAt: serverTimestamp(),
+    });
+  });
+}
+
+/**
+ * Take returned (or any) stock from salesman bag → office inventory.
+ * Used after client→salesman returns when office wants the cloth back.
+ */
+export async function takeStockFromSalesmanToOffice({
+  salesmanId,
+  itemId,
+  yards,
+  notes,
+  takenBy,
+}) {
+  const qty = roundYards(yards);
+  if (qty <= 0) throw new Error('Yards must be greater than zero.');
+  const db = requireDb();
+
+  await runTransaction(db, async (tx) => {
+    const itemRef = doc(db, 'inventory', itemId);
+    const salesmanRef = doc(db, 'salesmen', salesmanId);
+    const invRef = doc(db, 'salesmanInventory', salesmanInventoryId(salesmanId, itemId));
+
+    const [itemSnap, salesmanSnap, invSnap] = await Promise.all([
+      tx.get(itemRef),
+      tx.get(salesmanRef),
+      tx.get(invRef),
+    ]);
+    if (!itemSnap.exists()) throw new Error('Office inventory item not found.');
+    if (!salesmanSnap.exists()) throw new Error('Salesman not found.');
+    if (!invSnap.exists()) throw new Error('Salesman has no stock of this item.');
+
+    const item = itemSnap.data();
+    const salesman = salesmanSnap.data();
+    const inv = invSnap.data();
+    const available = Number(inv.yards || 0);
+    if (qty > available) {
+      throw new Error(`Salesman only has ${available} yd of this item.`);
+    }
+
+    const unitCost =
+      available > 0 ? Number(inv.valueAtCost || 0) / available : Number(item.costPricePerYard || 0);
+    const valueOut = roundMoney(unitCost * qty);
+    const nextSalesmanYards = roundYards(available - qty);
+    const nextSalesmanValue = roundMoney(Number(inv.valueAtCost || 0) - valueOut);
+    const nextOfficeYards = roundYards(Number(item.stockYards || 0) + qty);
+
+    tx.update(invRef, {
+      yards: nextSalesmanYards,
+      valueAtCost: Math.max(0, nextSalesmanValue),
+      updatedAt: serverTimestamp(),
+    });
+    tx.update(itemRef, {
+      stockYards: nextOfficeYards,
+      stockValue: calcStockValue(nextOfficeYards, item.costPricePerYard),
+      updatedAt: serverTimestamp(),
+    });
+    tx.update(salesmanRef, {
+      inventoryValue: roundMoney(Number(salesman.inventoryValue || 0) - valueOut),
+      updatedAt: serverTimestamp(),
+    });
+    tx.set(doc(collection(db, 'stockTakebacks')), {
+      salesmanId,
+      salesmanName: salesman.name,
+      itemId,
+      itemName: item.itemName || inv.itemName,
+      yards: qty,
+      valueAtCost: valueOut,
+      notes: (notes || '').trim(),
+      takenBy: takenBy || null,
+      date: new Date().toISOString().slice(0, 10),
+      createdAt: serverTimestamp(),
     });
   });
 }

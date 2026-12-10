@@ -72,6 +72,7 @@ export async function createRecovery(data, createdBy) {
       amount,
       paymentMode: mode,
       bankStatus: mode === 'bank' ? 'pending' : null,
+      notes: (data.notes || '').trim(),
       date: data.date,
       createdBy: createdBy || null,
       receiptSent: false,
@@ -149,6 +150,64 @@ export async function getPendingBankRecoveries() {
     const all = await getRecoveries();
     return all.filter((r) => r.paymentMode === 'bank' && r.bankStatus === 'pending');
   }
+}
+
+/**
+ * Reject a pending bank/POS recovery:
+ * - mark recovery as rejected (still visible on client account)
+ * - reverse client balance / totalRecovery (paisa wapas udhar)
+ * - reverse salesman bankInHand + totalRecovery
+ * Does not touch office balances (money never reached office).
+ */
+export async function rejectBankRecovery(recoveryId, reason, rejectedBy) {
+  const db = requireDb();
+  await runTransaction(db, async (tx) => {
+    const recoveryRef = doc(db, 'recoveries', recoveryId);
+    const recoverySnap = await tx.get(recoveryRef);
+    if (!recoverySnap.exists()) throw new Error('Recovery not found.');
+    const recovery = recoverySnap.data();
+    if (recovery.paymentMode !== 'bank') {
+      throw new Error('Only bank/POS recoveries can be rejected this way.');
+    }
+    if (recovery.bankStatus === 'confirmed') {
+      throw new Error('Already confirmed — cannot reject. Reverse via office adjustment if needed.');
+    }
+    if (recovery.bankStatus === 'rejected') throw new Error('Already rejected.');
+
+    const amount = roundMoney(recovery.amount);
+    const clientRef = doc(db, 'clients', recovery.clientId);
+    const salesmanRef = doc(db, 'salesmen', recovery.salesmanId);
+    const [clientSnap, salesmanSnap] = await Promise.all([
+      tx.get(clientRef),
+      tx.get(salesmanRef),
+    ]);
+    if (!clientSnap.exists()) throw new Error('Client not found.');
+    if (!salesmanSnap.exists()) throw new Error('Salesman not found.');
+
+    const client = clientSnap.data();
+    const salesman = salesmanSnap.data();
+    const bank = Number(salesman.bankInHand || 0);
+    if (amount > bank + 0.001) {
+      throw new Error(`Salesman bank balance (${bank}) is less than this recovery.`);
+    }
+
+    tx.update(clientRef, {
+      totalRecovery: roundMoney(Number(client.totalRecovery || 0) - amount),
+      balance: roundMoney(Number(client.balance || 0) + amount),
+      updatedAt: serverTimestamp(),
+    });
+    tx.update(salesmanRef, {
+      totalRecovery: roundMoney(Number(salesman.totalRecovery || 0) - amount),
+      bankInHand: roundMoney(bank - amount),
+      updatedAt: serverTimestamp(),
+    });
+    tx.update(recoveryRef, {
+      bankStatus: 'rejected',
+      rejectReason: (reason || '').trim(),
+      bankRejectedBy: rejectedBy || null,
+      bankRejectedAt: serverTimestamp(),
+    });
+  });
 }
 
 export async function markRecoveryReceiptSent(id) {

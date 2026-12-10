@@ -71,35 +71,55 @@ export function ClientDetailPage() {
 
   const filteredTx = useMemo(() => txns.filter((r) => inRange(r.date)), [txns, inRange]);
   const filteredRec = useMemo(() => recs.filter((r) => inRange(r.date)), [recs, inRange]);
+  const filteredRet = useMemo(() => rets.filter((r) => inRange(r.date)), [rets, inRange]);
 
   const ledgerRows = useMemo(() => {
     const sales = filteredTx.map((r) => ({
       id: `sale-${r.id}`,
       kind: 'sale',
       date: r.date,
-      detail: r.itemName,
+      detail: `${r.itemName}${Number(r.discountAmount) > 0 ? ` · disc ${formatCurrency(r.discountAmount)}` : ''}`,
       amount: Number(r.netAmount || 0),
       payLabel: r.paymentType,
+      status: r.bankStatus || r.status,
     }));
     const recoveries = filteredRec.map((r) => ({
       id: `rec-${r.id}`,
       kind: 'recovery',
       date: r.date,
       detail:
-        r.paymentMode === 'bank' && r.bankStatus === 'pending'
-          ? 'Bank · pending office'
-          : `Recovery · ${r.paymentMode || 'cash'}`,
+        r.bankStatus === 'rejected'
+          ? `Rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`
+          : r.paymentMode === 'bank' && r.bankStatus === 'pending'
+            ? 'Bank · pending office'
+            : `Recovery · ${r.paymentMode || 'cash'}${r.notes ? ` · ${r.notes}` : ''}`,
       amount: Number(r.amount || 0),
       payLabel: r.paymentMode || 'cash',
+      status: r.bankStatus || 'ok',
+    }));
+    const returnRows = filteredRet.map((r) => ({
+      id: `ret-${r.id}`,
+      kind: 'return',
+      date: r.date,
+      detail: `${r.itemName} · ${formatYards(r.yardsReturned)} · ${r.status}`,
+      amount: Number(r.refundAmount || 0),
+      payLabel: 'return',
+      status: r.status,
     }));
     let rows =
-      ledgerKind === 'sale' ? sales : ledgerKind === 'recovery' ? recoveries : [...sales, ...recoveries];
+      ledgerKind === 'sale'
+        ? sales
+        : ledgerKind === 'recovery'
+          ? recoveries
+          : ledgerKind === 'return'
+            ? returnRows
+            : [...sales, ...recoveries, ...returnRows];
     return [...rows].sort((a, b) => {
       const byDate = String(b.date || '').localeCompare(String(a.date || ''));
       if (byDate) return byDate;
       return String(b.id).localeCompare(String(a.id));
     });
-  }, [filteredTx, filteredRec, ledgerKind]);
+  }, [filteredTx, filteredRec, filteredRet, ledgerKind]);
 
   if (!client) return <Spinner />;
 
@@ -202,8 +222,9 @@ export function ClientDetailPage() {
               <div className="flex flex-wrap gap-1 rounded-md border border-ink-100 bg-white p-1">
                 {[
                   { id: 'all', label: 'All' },
-                  { id: 'sale', label: 'Sales only' },
-                  { id: 'recovery', label: 'Recoveries only' },
+                  { id: 'sale', label: 'Sales' },
+                  { id: 'recovery', label: 'Recoveries' },
+                  { id: 'return', label: 'Returns' },
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -242,8 +263,18 @@ export function ClientDetailPage() {
                   key: 'amount',
                   header: 'Amount',
                   render: (r) => (
-                    <span className={r.kind === 'recovery' ? 'font-medium text-success' : undefined}>
-                      {r.kind === 'recovery' ? '− ' : ''}
+                    <span
+                      className={
+                        r.status === 'rejected'
+                          ? 'text-danger line-through'
+                          : r.kind === 'recovery'
+                            ? 'font-medium text-success'
+                            : r.kind === 'return'
+                              ? 'text-danger'
+                              : undefined
+                      }
+                    >
+                      {r.kind === 'recovery' || r.kind === 'return' ? '− ' : ''}
                       {formatCurrency(r.amount)}
                     </span>
                   ),
@@ -256,6 +287,11 @@ export function ClientDetailPage() {
                       {r.payLabel}
                     </Badge>
                   ),
+                },
+                {
+                  key: 'status',
+                  header: 'Status',
+                  render: (r) => r.status || '—',
                 },
               ]}
             />

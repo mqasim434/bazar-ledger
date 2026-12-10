@@ -26,7 +26,12 @@ import { getSalesmanInventory } from '../../inventory/stockIssueService';
 import { getRecoveries } from '../../recoveries/recoveryService';
 import { getReturns } from '../../returns/returnService';
 import { getTransactions } from '../../transactions/transactionService';
-import { clearSalesmanAdvance, getAdvancesBySalesman, recordSalesmanAdvance } from '../advanceService';
+import {
+  clearSalesmanAdvance,
+  getAdvancesBySalesman,
+  recordSalesmanAdvance,
+  reduceSalesmanAdvance,
+} from '../advanceService';
 import { getDepositsBySalesman, recordDeposit } from '../depositService';
 import { getSalesmanById, updateSalesman, deactivateSalesman } from '../salesmenService';
 import { SalesmanForm } from '../components/SalesmanForm';
@@ -60,7 +65,8 @@ export function SalesmanDetailPage() {
   const [comms, setComms] = useState([]);
   const [advances, setAdvances] = useState([]);
   const [rets, setRets] = useState([]);
-  const [ledgerKind, setLedgerKind] = useState('all'); // all | sale | recovery
+  const [ledgerKind, setLedgerKind] = useState('all'); // all | sale | recovery | return
+  const [advanceDir, setAdvanceDir] = useState('plus'); // plus | minus
   const {
     start,
     end,
@@ -78,7 +84,7 @@ export function SalesmanDetailPage() {
     return map;
   }, [clients]);
 
-  /** Sales + recoveries in one list so office can match maal diya / paisa aaya / remaining. */
+  /** Sales + recoveries + returns — time-wise account match. */
   const ledgerRows = useMemo(() => {
     const sales = txns
       .filter((r) => inRange(r.date))
@@ -88,9 +94,10 @@ export function SalesmanDetailPage() {
         date: r.date,
         clientId: r.clientId,
         clientName: r.clientName,
-        detail: r.itemName,
+        detail: `${r.itemName}${Number(r.discountAmount) > 0 ? ` · disc ${formatCurrency(r.discountAmount)}` : ''}`,
         amount: Number(r.netAmount || 0),
         payLabel: r.paymentType,
+        status: r.bankStatus || r.status,
         raw: r,
       }));
     const recoveries = recs
@@ -102,22 +109,45 @@ export function SalesmanDetailPage() {
         clientId: r.clientId,
         clientName: r.clientName,
         detail:
-          r.paymentMode === 'bank' && r.bankStatus === 'pending'
-            ? 'Bank · pending office'
-            : `Recovery · ${r.paymentMode || 'cash'}`,
+          r.bankStatus === 'rejected'
+            ? `Rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`
+            : r.paymentMode === 'bank' && r.bankStatus === 'pending'
+              ? 'Bank · pending office'
+              : `Recovery · ${r.paymentMode || 'cash'}${r.notes ? ` · ${r.notes}` : ''}`,
         amount: Number(r.amount || 0),
         payLabel: r.paymentMode || 'cash',
+        status: r.bankStatus || 'ok',
+        raw: r,
+      }));
+    const returnRows = rets
+      .filter((r) => inRange(r.date))
+      .map((r) => ({
+        id: `ret-${r.id}`,
+        kind: 'return',
+        date: r.date,
+        clientId: r.clientId,
+        clientName: r.clientName,
+        detail: `${r.itemName} · ${formatYards(r.yardsReturned)} · ${r.status}`,
+        amount: Number(r.refundAmount || 0),
+        payLabel: 'return',
+        status: r.status,
         raw: r,
       }));
     let rows =
-      ledgerKind === 'sale' ? sales : ledgerKind === 'recovery' ? recoveries : [...sales, ...recoveries];
+      ledgerKind === 'sale'
+        ? sales
+        : ledgerKind === 'recovery'
+          ? recoveries
+          : ledgerKind === 'return'
+            ? returnRows
+            : [...sales, ...recoveries, ...returnRows];
     rows = [...rows].sort((a, b) => {
       const byDate = String(b.date || '').localeCompare(String(a.date || ''));
       if (byDate) return byDate;
       return String(b.id).localeCompare(String(a.id));
     });
     return rows;
-  }, [txns, recs, inRange, ledgerKind]);
+  }, [txns, recs, rets, inRange, ledgerKind]);
 
   async function reload() {
     const s = await getSalesmanById(id);
@@ -313,8 +343,9 @@ export function SalesmanDetailPage() {
               <div className="flex flex-wrap gap-1 rounded-md border border-ink-100 bg-white p-1">
                 {[
                   { id: 'all', label: 'All' },
-                  { id: 'sale', label: 'Sales only' },
-                  { id: 'recovery', label: 'Recoveries only' },
+                  { id: 'sale', label: 'Sales' },
+                  { id: 'recovery', label: 'Recoveries' },
+                  { id: 'return', label: 'Returns' },
                 ].map((opt) => (
                   <button
                     key={opt.id}
@@ -479,8 +510,24 @@ export function SalesmanDetailPage() {
         {tab === 'advances' && (
           <>
             <div className="mb-3 flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => setAdvanceOpen(true)}>
-                Record advance
+              <Button
+                size="sm"
+                onClick={() => {
+                  setAdvanceDir('plus');
+                  setAdvanceOpen(true);
+                }}
+              >
+                Advance +
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setAdvanceDir('minus');
+                  setAdvanceOpen(true);
+                }}
+              >
+                Advance −
               </Button>
               {Number(man.advanceBalance) > 0 && (
                 <Button
@@ -501,7 +548,7 @@ export function SalesmanDetailPage() {
               )}
             </div>
             <p className="mb-2 text-sm text-ink-500">
-              Current advance balance: {formatCurrency(man.advanceBalance)} (auto-adjusts when commission is generated)
+              Net advance: {formatCurrency(man.advanceBalance)} (plus/minus entries below; auto-adjusts on commission)
             </p>
             <Table
               rows={advances}
@@ -595,13 +642,18 @@ export function SalesmanDetailPage() {
           </Button>
         </div>
       </Modal>
-      <Modal open={advanceOpen} onClose={() => setAdvanceOpen(false)} title="Salesman advance">
+      <Modal
+        open={advanceOpen}
+        onClose={() => setAdvanceOpen(false)}
+        title={advanceDir === 'minus' ? 'Reduce advance (−)' : 'Give advance (+)'}
+      >
         <div className="space-y-3">
           <p className="text-sm text-ink-500">
-            Current advance {formatCurrency(man.advanceBalance)} — adjusts against future commission.
+            Current net advance {formatCurrency(man.advanceBalance)}
+            {advanceDir === 'minus' ? ' — enter amount to subtract.' : ' — enter amount given to salesman.'}
           </p>
           <Input
-            label="Amount taken"
+            label="Amount"
             type="number"
             value={advanceAmount}
             onChange={(e) => setAdvanceAmount(e.target.value)}
@@ -616,11 +668,19 @@ export function SalesmanDetailPage() {
             className="w-full"
             onClick={async () => {
               try {
-                await recordSalesmanAdvance(
-                  { salesmanId: id, amount: advanceAmount, date, notes: advanceNotes },
-                  profile?.email,
-                );
-                toast('Advance recorded', 'success');
+                if (advanceDir === 'minus') {
+                  await reduceSalesmanAdvance(
+                    { salesmanId: id, amount: advanceAmount, date, notes: advanceNotes },
+                    profile?.email,
+                  );
+                  toast('Advance reduced', 'success');
+                } else {
+                  await recordSalesmanAdvance(
+                    { salesmanId: id, amount: advanceAmount, date, notes: advanceNotes },
+                    profile?.email,
+                  );
+                  toast('Advance recorded', 'success');
+                }
                 setAdvanceOpen(false);
                 setAdvanceAmount('');
                 setAdvanceNotes('');
@@ -630,7 +690,7 @@ export function SalesmanDetailPage() {
               }
             }}
           >
-            Save advance
+            {advanceDir === 'minus' ? 'Save reduction' : 'Save advance'}
           </Button>
         </div>
       </Modal>

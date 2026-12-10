@@ -19,6 +19,7 @@ import {
   roundYards,
 } from '../../utils/calculations';
 import { docToEntity, docsToEntities } from '../../utils/firestore';
+import { readOfficeBalance, writeOfficeBalanceDelta } from '../../utils/officeBalance';
 import { salesmanInventoryId } from '../inventory/stockIssueService';
 
 /** Legacy percent-based (kept for older callers). Prefer computeSaleFromRates. */
@@ -92,6 +93,8 @@ export async function createTransaction(data, createdBy) {
       totalSales: roundMoney(Number(salesman.totalSales || 0) + netAmount),
       updatedAt: serverTimestamp(),
     };
+    // Cash / POS sale money stays with the salesman until office deposit/confirm.
+    // Never posts to officeBalances here.
     if (isCash) {
       if (cashMode === 'bank') {
         salesmanUpdate.bankInHand = roundMoney(Number(salesman.bankInHand || 0) + netAmount);
@@ -129,6 +132,9 @@ export async function createTransaction(data, createdBy) {
       netAmount,
       paymentType: data.paymentType,
       cashMode: isCash ? cashMode : null,
+      // Bank/POS cash sale awaits office confirm (same idea as bank recovery).
+      bankStatus: isCash && cashMode === 'bank' ? 'pending' : null,
+      notes: (data.notes || '').trim(),
       date: data.date,
       createdBy: createdBy || null,
       receiptSent: false,
@@ -139,6 +145,48 @@ export async function createTransaction(data, createdBy) {
   });
 
   return getTransactionById(createdId);
+}
+
+/**
+ * Confirm a pending bank/POS cash sale: salesman.bankInHand → office cashInBank.
+ * Physical cash sales stay on salesman until recordDeposit().
+ */
+export async function confirmCashSaleBank(transactionId, confirmedBy) {
+  const db = requireDb();
+  await runTransaction(db, async (tx) => {
+    const txnRef = doc(db, 'transactions', transactionId);
+    const txnSnap = await tx.get(txnRef);
+    if (!txnSnap.exists()) throw new Error('Sale not found.');
+    const txn = txnSnap.data();
+    if (txn.paymentType !== 'cash' || txn.cashMode !== 'bank') {
+      throw new Error('Only bank/POS cash sales need this confirmation.');
+    }
+    if (txn.bankStatus === 'confirmed') throw new Error('Already confirmed.');
+    if (txn.bankStatus === 'rejected') throw new Error('This sale was rejected.');
+
+    const amount = roundMoney(txn.netAmount);
+    const salesmanRef = doc(db, 'salesmen', txn.salesmanId);
+    const [salesmanSnap, office] = await Promise.all([
+      tx.get(salesmanRef),
+      readOfficeBalance(tx, db),
+    ]);
+    if (!salesmanSnap.exists()) throw new Error('Salesman not found.');
+    const salesman = salesmanSnap.data();
+    const bank = Number(salesman.bankInHand || 0);
+    if (amount > bank + 0.001) {
+      throw new Error(`Salesman bank balance (${bank}) is less than this sale.`);
+    }
+    tx.update(salesmanRef, {
+      bankInHand: roundMoney(bank - amount),
+      updatedAt: serverTimestamp(),
+    });
+    writeOfficeBalanceDelta(tx, office, 'cashInBank', amount);
+    tx.update(txnRef, {
+      bankStatus: 'confirmed',
+      bankConfirmedBy: confirmedBy || null,
+      bankConfirmedAt: serverTimestamp(),
+    });
+  });
 }
 
 export async function getTransactionById(id) {

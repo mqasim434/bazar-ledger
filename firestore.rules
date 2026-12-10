@@ -59,6 +59,10 @@ service cloud.firestore {
       allow read: if true;
       allow write: if isStaff();
     }
+    match /stockTakebacks/{id} {
+      allow read: if true;
+      allow write: if isStaff();
+    }
     match /inventoryAdjustments/{id} {
       allow read, write: if isStaff();
     }

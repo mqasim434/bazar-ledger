@@ -17,7 +17,7 @@ export async function getDashboardSummary(dateRange) {
     ? officeSnap.data()
     : { cashInHand: 0, cashInBank: 0 };
 
-  const [clients, salesmen, inventory, vendors, transactions, recoveries, commissions, advances] =
+  const [clients, salesmen, inventory, vendors, transactions, recoveries, commissions, advances, officeExps, salesmanExps] =
     await Promise.all([
       getClients(),
       getSalesmen(),
@@ -27,6 +27,8 @@ export async function getDashboardSummary(dateRange) {
       getRecoveries(),
       getCommissions(),
       docsToEntities(await getDocs(collection(db, 'salesmanAdvances'))),
+      docsToEntities(await getDocs(collection(db, 'expenses'))),
+      docsToEntities(await getDocs(collection(db, 'salesmanExpenses'))),
     ]);
 
   const creditOutstanding = roundMoney(
@@ -76,6 +78,13 @@ export async function getDashboardSummary(dateRange) {
   const advanceOutstanding = roundMoney(
     salesmen.reduce((s, m) => s + Number(m.advanceBalance || 0), 0),
   );
+  const officeExpense = roundMoney(
+    officeExps.filter((e) => inRange(e.date)).reduce((s, e) => s + Number(e.amount || 0), 0),
+  );
+  const salesmanExpense = roundMoney(
+    salesmanExps.filter((e) => inRange(e.date)).reduce((s, e) => s + Number(e.amount || 0), 0),
+  );
+  const totalExpense = roundMoney(officeExpense + salesmanExpense);
 
   /** Office + all salesmen held cash/bank (current snapshot). */
   const cashInHand = roundMoney(
@@ -140,6 +149,9 @@ export async function getDashboardSummary(dateRange) {
     commissionEarnedInRange,
     advanceTaken,
     advanceOutstanding,
+    officeExpense,
+    salesmanExpense,
+    totalExpense,
     salesmanRows,
     activity,
   };
