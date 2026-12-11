@@ -4,7 +4,7 @@ import { Badge, Button, Input, Modal, PageHeader, Select, Spinner, Table } from 
 import { formatCurrency } from '../../../utils/formatters';
 import { useToast } from '../../../hooks/useToast';
 import { useSalesmen } from '../useSalesmen';
-import { SalesmanForm } from '../components/SalesmanForm';
+import { SalesmanForm, SalesmanFormActions } from '../components/SalesmanForm';
 
 export function SalesmenListPage() {
   const { filtered, areas, status, filters, load, create, setFilters } = useSalesmen();
@@ -84,8 +84,21 @@ export function SalesmenListPage() {
           ]}
         />
       )}
-      <Modal open={open} onClose={() => setOpen(false)} title="Add salesman">
+      <Modal
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Add salesman"
+        footer={
+          <SalesmanFormActions
+            formId="add-salesman-form"
+            submitting={saving}
+            onCancel={() => setOpen(false)}
+          />
+        }
+      >
         <SalesmanForm
+          formId="add-salesman-form"
+          hideActions
           submitting={saving}
           onCancel={() => setOpen(false)}
           onSubmit={async (data) => {

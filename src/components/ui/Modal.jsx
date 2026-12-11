@@ -15,10 +15,11 @@ export function Modal({
       if (e.key === 'Escape') onClose?.();
     }
     document.addEventListener('keydown', onKey);
+    const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
+      document.body.style.overflow = prev;
     };
   }, [open, onClose]);
 
@@ -32,7 +33,10 @@ export function Modal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4 sm:p-8">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden p-4 sm:p-6"
+      style={{ overscrollBehavior: 'none' }}
+    >
       <button
         type="button"
         aria-label="Close"
@@ -42,20 +46,26 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 my-8 w-full ${widths[size]} rounded-md border border-ink-100 bg-card shadow-card`}
+        className={`relative z-10 flex w-full ${widths[size]} flex-col overflow-hidden rounded-md border border-ink-100 bg-card shadow-card`}
+        style={{ maxHeight: 'calc(100vh - 2rem)' }}
       >
-        <div className="flex items-center justify-between border-b border-ink-100 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b border-ink-100 px-5 py-3">
           <h2 className="text-lg font-heading">{title}</h2>
           <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close dialog">
             ✕
           </Button>
         </div>
-        <div className="px-5 py-4">{children}</div>
-        {footer && (
-          <div className="flex justify-end gap-2 border-t border-ink-100 px-5 py-3">
+        <div
+          className="min-h-0 flex-1 overflow-y-auto px-5 py-4"
+          style={{ overscrollBehavior: 'contain' }}
+        >
+          {children}
+        </div>
+        {footer ? (
+          <div className="flex shrink-0 justify-end gap-2 border-t border-ink-100 px-5 py-3">
             {footer}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

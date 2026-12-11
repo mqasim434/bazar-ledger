@@ -34,7 +34,7 @@ import {
 } from '../advanceService';
 import { getDepositsBySalesman, recordDeposit } from '../depositService';
 import { getSalesmanById, updateSalesman, deactivateSalesman } from '../salesmenService';
-import { SalesmanForm } from '../components/SalesmanForm';
+import { SalesmanForm, SalesmanFormActions } from '../components/SalesmanForm';
 import { SaleForm } from '../../transactions/components/SaleForm';
 import { RecoveryForm } from '../../recoveries/components/RecoveryForm';
 import { ReturnForm } from '../../returns/components/ReturnForm';
@@ -595,8 +595,20 @@ export function SalesmanDetailPage() {
         )}
       </div>
 
-      <Modal open={edit} onClose={() => setEdit(false)} title="Edit salesman">
+      <Modal
+        open={edit}
+        onClose={() => setEdit(false)}
+        title="Edit salesman"
+        footer={
+          <SalesmanFormActions
+            formId="edit-salesman-form"
+            onCancel={() => setEdit(false)}
+          />
+        }
+      >
         <SalesmanForm
+          formId="edit-salesman-form"
+          hideActions
           initial={man}
           onCancel={() => setEdit(false)}
           onSubmit={async (data) => {

@@ -3,7 +3,15 @@ import { Button, Input } from '../../../components/ui';
 
 const PHONE_RE = /^[0-9+\-\s]{10,16}$/;
 
-export function SalesmanForm({ initial, onSubmit, onCancel, submitting }) {
+export function SalesmanForm({
+  initial,
+  onSubmit,
+  onCancel,
+  submitting,
+  formId = 'salesman-form',
+  /** When true, Cancel/Save are omitted — use Modal footer with form={formId}. */
+  hideActions = false,
+}) {
   const hasLogin = Boolean(initial?.username);
   const [form, setForm] = useState({
     name: initial?.name || '',
@@ -41,6 +49,7 @@ export function SalesmanForm({ initial, onSubmit, onCancel, submitting }) {
 
   return (
     <form
+      id={formId}
       className="space-y-3"
       onSubmit={(e) => {
         e.preventDefault();
@@ -66,7 +75,7 @@ export function SalesmanForm({ initial, onSubmit, onCancel, submitting }) {
       <Input label="Route" value={form.route} onChange={(e) => set('route', e.target.value)} />
       <Input label="Area" value={form.area} onChange={(e) => set('area', e.target.value)} />
 
-      <div className="rounded-md border border-ink-100 bg-brand-50/40 p-3 space-y-3">
+      <div className="space-y-3 rounded-md border border-ink-100 bg-brand-50/40 p-3">
         <p className="text-sm font-medium text-ink-700">Mobile app login</p>
         <p className="text-xs text-ink-500">
           Username and password are stored in Firestore (not Firebase Auth). Leave password blank when
@@ -99,14 +108,30 @@ export function SalesmanForm({ initial, onSubmit, onCancel, submitting }) {
         />
         Active
       </label>
-      <div className="flex justify-end gap-2 pt-2">
-        <Button variant="secondary" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit" loading={submitting}>
-          Save salesman
-        </Button>
-      </div>
+
+      {!hideActions ? (
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="secondary" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={submitting}>
+            Save salesman
+          </Button>
+        </div>
+      ) : null}
     </form>
+  );
+}
+
+export function SalesmanFormActions({ formId = 'salesman-form', onCancel, submitting }) {
+  return (
+    <>
+      <Button variant="secondary" onClick={onCancel}>
+        Cancel
+      </Button>
+      <Button type="submit" form={formId} loading={submitting}>
+        Save salesman
+      </Button>
+    </>
   );
 }
