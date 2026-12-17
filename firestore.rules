@@ -105,7 +105,11 @@ service cloud.firestore {
       allow create: if isStaff() || true;
       allow update, delete: if isAdmin();
     }
-    match /settings/{id} { allow read, write: if isAdmin(); }
+    // Expense categories etc. — mobile may read; only admin edits.
+    match /settings/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
     match /salaries/{id} { allow read, write: if isAdmin(); }
     match /events/{id} {
       allow read: if isStaff();

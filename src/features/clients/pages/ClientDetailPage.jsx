@@ -14,7 +14,11 @@ import {
 } from '../../../components/ui';
 import { useDateRangeFilter } from '../../../hooks/useDateRangeFilter';
 import { useToast } from '../../../hooks/useToast';
-import { formatCurrency, formatPercent } from '../../../utils/formatters';
+import { formatCurrency, formatDate, formatPercent, formatYards } from '../../../utils/formatters';
+import {
+  alignRemainingToCurrent,
+  withRunningClientRemaining,
+} from '../../../utils/ledgerRemaining';
 import { getClientById } from '../clientsService';
 import { ClientForm } from '../components/ClientForm';
 import { saveClient } from '../clientsSlice';
@@ -22,7 +26,6 @@ import { useDispatch } from 'react-redux';
 import { getTransactions } from '../../transactions/transactionService';
 import { getRecoveries } from '../../recoveries/recoveryService';
 import { getReturns } from '../../returns/returnService';
-import { formatDate, formatYards } from '../../../utils/formatters';
 import { SaleForm } from '../../transactions/components/SaleForm';
 import { RecoveryForm } from '../../recoveries/components/RecoveryForm';
 import { ReturnForm } from '../../returns/components/ReturnForm';
@@ -74,15 +77,31 @@ export function ClientDetailPage() {
   const filteredRet = useMemo(() => rets.filter((r) => inRange(r.date)), [rets, inRange]);
 
   const ledgerRows = useMemo(() => {
-    const sales = filteredTx.map((r) => ({
-      id: `sale-${r.id}`,
-      kind: 'sale',
-      date: r.date,
-      detail: `${r.itemName}${Number(r.discountAmount) > 0 ? ` · disc ${formatCurrency(r.discountAmount)}` : ''}`,
-      amount: Number(r.netAmount || 0),
-      payLabel: r.paymentType,
-      status: r.bankStatus || r.status,
-    }));
+    const sales = filteredTx.map((r) => {
+      let detail = r.itemName || 'Sale';
+      if (Number(r.discountAmount) > 0) detail += ` · disc ${formatCurrency(r.discountAmount)}`;
+      if (r.bankStatus === 'rejected') {
+        detail += ` · rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`;
+      } else if (r.paymentType === 'cash' && r.cashMode === 'bank' && r.bankStatus === 'pending') {
+        detail += ' · bank pending';
+      }
+      if (r.notes) detail += ` · ${r.notes}`;
+      return {
+        id: `sale-${r.id}`,
+        kind: 'sale',
+        date: r.date,
+        detail,
+        amount: Number(r.netAmount || 0),
+        paymentType: r.paymentType,
+        payLabel:
+          r.paymentType === 'cash'
+            ? r.cashMode === 'bank'
+              ? 'cash·bank'
+              : 'cash'
+            : 'credit',
+        status: r.bankStatus || r.status,
+      };
+    });
     const recoveries = filteredRec.map((r) => ({
       id: `rec-${r.id}`,
       kind: 'recovery',
@@ -91,9 +110,10 @@ export function ClientDetailPage() {
         r.bankStatus === 'rejected'
           ? `Rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`
           : r.paymentMode === 'bank' && r.bankStatus === 'pending'
-            ? 'Bank · pending office'
+            ? `Bank · pending office${r.notes ? ` · ${r.notes}` : ''}`
             : `Recovery · ${r.paymentMode || 'cash'}${r.notes ? ` · ${r.notes}` : ''}`,
       amount: Number(r.amount || 0),
+      paymentType: 'recovery',
       payLabel: r.paymentMode || 'cash',
       status: r.bankStatus || 'ok',
     }));
@@ -103,6 +123,7 @@ export function ClientDetailPage() {
       date: r.date,
       detail: `${r.itemName} · ${formatYards(r.yardsReturned)} · ${r.status}`,
       amount: Number(r.refundAmount || 0),
+      paymentType: 'return',
       payLabel: 'return',
       status: r.status,
     }));
@@ -114,12 +135,14 @@ export function ClientDetailPage() {
           : ledgerKind === 'return'
             ? returnRows
             : [...sales, ...recoveries, ...returnRows];
-    return [...rows].sort((a, b) => {
+    rows = [...rows].sort((a, b) => {
       const byDate = String(b.date || '').localeCompare(String(a.date || ''));
       if (byDate) return byDate;
       return String(b.id).localeCompare(String(a.id));
     });
-  }, [filteredTx, filteredRec, filteredRet, ledgerKind]);
+    const withRun = withRunningClientRemaining(rows);
+    return alignRemainingToCurrent(withRun, client?.balance);
+  }, [filteredTx, filteredRec, filteredRet, ledgerKind, client?.balance]);
 
   if (!client) return <Spinner />;
 
@@ -280,6 +303,16 @@ export function ClientDetailPage() {
                   ),
                 },
                 {
+                  key: 'remaining',
+                  header: 'Remaining',
+                  render: (r) =>
+                    r.remaining == null ? '—' : (
+                      <span className={Number(r.remaining) > 0 ? 'text-danger' : 'text-success'}>
+                        {formatCurrency(r.remaining)}
+                      </span>
+                    ),
+                },
+                {
                   key: 'payLabel',
                   header: 'Pay',
                   render: (r) => (
@@ -305,6 +338,8 @@ export function ClientDetailPage() {
               { key: 'date', header: 'Date', render: (r) => formatDate(r.date) },
               { key: 'amount', header: 'Amount', render: (r) => formatCurrency(r.amount) },
               { key: 'paymentMode', header: 'Mode' },
+              { key: 'notes', header: 'Notes', render: (r) => r.notes || r.rejectReason || '—' },
+              { key: 'bankStatus', header: 'Status', render: (r) => r.bankStatus || '—' },
             ]}
           />
         )}

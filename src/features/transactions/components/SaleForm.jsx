@@ -7,6 +7,7 @@ import {
   Input,
   SearchableSelect,
   Select,
+  Textarea,
 } from '../../../components/ui';
 import { computeSaleFromRates } from '../../../utils/calculations';
 import { formatCurrency, formatYards, todayKey } from '../../../utils/formatters';
@@ -34,6 +35,7 @@ export function SaleForm({ initial = {}, onCreated }) {
     ratePerYard: '',
     paymentType: 'cash',
     cashMode: 'cash',
+    notes: '',
     date: todayKey(),
   });
 
@@ -221,13 +223,25 @@ export function SaleForm({ initial = {}, onCreated }) {
           onChange={(e) => setForm({ ...form, cashMode: e.target.value })}
           hint={
             form.cashMode === 'bank'
-              ? 'Goes to salesman bank in hand (POS / transfer).'
+              ? 'Goes to salesman bank in hand (POS / transfer) — pending office confirm.'
               : 'Goes to salesman cash in hand.'
           }
         >
           <option value="cash">Cash</option>
           <option value="bank">Bank / POS</option>
         </Select>
+      )}
+      {(form.paymentType === 'credit' || form.cashMode === 'bank') && (
+        <Textarea
+          label={form.paymentType === 'cash' && form.cashMode === 'bank' ? 'POS / bank notes' : 'Notes'}
+          value={form.notes}
+          hint={
+            form.paymentType === 'cash' && form.cashMode === 'bank'
+              ? 'Shown on admin until confirmed or rejected'
+              : 'Optional'
+          }
+          onChange={(e) => setForm({ ...form, notes: e.target.value })}
+        />
       )}
       <Card accent="gold">
         <div className="grid grid-cols-3 gap-2 text-sm tnum">

@@ -109,6 +109,8 @@ export function ReportsPage() {
           { label: 'Credit sale', value: formatCurrency(report.totals.creditSales) },
           { label: 'Recovery', value: formatCurrency(report.totals.recovery) },
           { label: 'Expense', value: formatCurrency(report.totals.expense) },
+          { label: 'Bank deposits', value: formatCurrency(report.totals.bankDeposits) },
+          { label: 'Cash deposits', value: formatCurrency(report.totals.cashDeposits) },
         ],
         columns: [
           { header: 'Date', value: (r) => formatDate(r.date) },
@@ -284,13 +286,16 @@ export function ReportsPage() {
 
       {report && type === 'office' && (
         <>
-          <div className="mb-4 grid gap-3 md:grid-cols-5">
+          <div className="mb-4 grid gap-3 md:grid-cols-4 xl:grid-cols-7">
             <StatCard label="Total sale" value={formatCurrency(report.totals.sales)} accent="teal" />
             <StatCard label="Cash sale" value={formatCurrency(report.totals.cashSales)} accent="gold" />
             <StatCard label="Credit sale" value={formatCurrency(report.totals.creditSales)} accent="danger" />
             <StatCard label="Recovery" value={formatCurrency(report.totals.recovery)} accent="brand" />
             <StatCard label="Expense" value={formatCurrency(report.totals.expense)} accent="warn" />
+            <StatCard label="Bank deposits" value={formatCurrency(report.totals.bankDeposits)} accent="teal" />
+            <StatCard label="Cash deposits" value={formatCurrency(report.totals.cashDeposits)} accent="gold" />
           </div>
+          <h3 className="mb-2 font-heading text-base">Sales</h3>
           <Table
             rows={report.transactions}
             empty="No sales in range."
@@ -299,6 +304,29 @@ export function ReportsPage() {
               { key: 'clientName', header: 'Client' },
               { key: 'paymentType', header: 'Pay' },
               { key: 'netAmount', header: 'Net', render: (r) => formatCurrency(r.netAmount) },
+            ]}
+          />
+          <h3 className="mb-2 mt-8 font-heading text-base">Expenses</h3>
+          <Table
+            rows={report.expenses}
+            empty="No office expenses in range."
+            columns={[
+              { key: 'date', header: 'Date', render: (r) => formatDate(r.date) },
+              { key: 'category', header: 'Category' },
+              { key: 'source', header: 'Paid from', render: (r) => r.source || '—' },
+              { key: 'amount', header: 'Amount', render: (r) => formatCurrency(r.amount) },
+              { key: 'notes', header: 'Notes', render: (r) => r.notes || '—' },
+            ]}
+          />
+          <h3 className="mb-2 mt-8 font-heading text-base">Bank / cash deposits (from salesmen)</h3>
+          <Table
+            rows={report.deposits}
+            empty="No deposits in range."
+            columns={[
+              { key: 'date', header: 'Date', render: (r) => formatDate(r.date) },
+              { key: 'salesmanName', header: 'Salesman', render: (r) => r.salesmanName || r.salesmanId || '—' },
+              { key: 'mode', header: 'Mode' },
+              { key: 'amount', header: 'Amount', render: (r) => formatCurrency(r.amount) },
             ]}
           />
         </>
@@ -334,7 +362,18 @@ export function ReportsPage() {
             <StatCard label="Recovery" value={formatCurrency(report.totals.recovery)} accent="teal" />
             <StatCard label="Commission" value={formatCurrency(report.totals.commissionEarned)} accent="brand" />
             <StatCard label="Deposits given" value={formatCurrency(report.totals.deposits)} accent="success" />
-            <StatCard label="Advances taken" value={formatCurrency(report.totals.advancesTaken)} accent="warn" />
+            <StatCard
+              label="Advance +/- (period)"
+              value={formatCurrency(report.totals.advancesNetInRange ?? report.totals.advancesTaken)}
+              accent="warn"
+              hint={`Taken ${formatCurrency(report.totals.advancesTaken)}`}
+            />
+            <StatCard
+              label="Net advance (current)"
+              value={formatCurrency(report.totals.advanceBalance)}
+              accent="warn"
+              hint="After plus / minus on salesman account"
+            />
             <StatCard
               label="Customers’ credit"
               value={formatCurrency(report.totals.totalCreditOutstanding)}

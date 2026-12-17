@@ -106,7 +106,11 @@ export async function getSalesmanReport(salesmanId, dateRange) {
   const rec = recoveries.filter((r) => inRange(r.date, dateRange));
   const exp = expenses.filter((r) => inRange(r.date, dateRange));
   const dep = deposits.filter((r) => inRange(r.date, dateRange));
-  const adv = advances.filter((r) => inRange(r.date, dateRange) && r.type === 'taken');
+  const advInRange = advances.filter((r) => inRange(r.date, dateRange));
+  const advTaken = advInRange.filter((r) => r.type === 'taken');
+  const advNetInRange = roundMoney(
+    advInRange.reduce((s, r) => s + Number(r.amount || 0), 0),
+  );
   const comm = commissions.filter((r) => {
     if (!dateRange?.start) return !dateRange?.end || r.periodStart <= dateRange.end;
     return r.periodEnd >= dateRange.start && r.periodStart <= dateRange.end;
@@ -133,7 +137,7 @@ export async function getSalesmanReport(salesmanId, dateRange) {
     expenses: exp,
     commissions: comm,
     deposits: dep,
-    advances: adv,
+    advances: advInRange,
     clients: linkedClients,
     totals: {
       ...salesSplit,
@@ -141,7 +145,8 @@ export async function getSalesmanReport(salesmanId, dateRange) {
       recovery: roundMoney(rec.reduce((s, r) => s + Number(r.amount || 0), 0)),
       expenses: roundMoney(exp.reduce((s, r) => s + Number(r.amount || 0), 0)),
       deposits: roundMoney(dep.reduce((s, r) => s + Number(r.amount || 0), 0)),
-      advancesTaken: roundMoney(adv.reduce((s, r) => s + Number(r.amount || 0), 0)),
+      advancesTaken: roundMoney(advTaken.reduce((s, r) => s + Number(r.amount || 0), 0)),
+      advancesNetInRange: advNetInRange,
       commissionEarned: roundMoney(comm.reduce((s, r) => s + Number(r.earnedAmount || 0), 0)),
       commissionPaid: roundMoney(comm.reduce((s, r) => s + Number(r.paidAmount || 0), 0)),
       commissionRemaining: roundMoney(comm.reduce((s, r) => s + Number(r.remainingBalance || 0), 0)),
@@ -209,24 +214,36 @@ export async function getItemReport(itemId, dateRange) {
 }
 
 export async function getOfficeReport(dateRange) {
-  const [transactions, recoveries, expenses] = await Promise.all([
+  const [transactions, recoveries, expenses, deposits] = await Promise.all([
     getTransactions(),
     getRecoveries(),
     getOfficeExpenses(),
+    getAllDeposits(),
   ]);
   const tx = transactions.filter((r) => inRange(r.date, dateRange) && r.status !== 'returned');
-  const rec = recoveries.filter((r) => inRange(r.date, dateRange));
+  const rec = recoveries.filter(
+    (r) => inRange(r.date, dateRange) && r.bankStatus !== 'rejected',
+  );
   const exp = expenses.filter((r) => inRange(r.date, dateRange));
+  const dep = deposits.filter((r) => inRange(r.date, dateRange));
+  const bankDeposits = dep.filter((r) => r.mode === 'bank');
+  const cashDeposits = dep.filter((r) => r.mode !== 'bank');
   const salesSplit = splitSales(tx);
   return {
     transactions: tx,
     recoveries: rec,
     expenses: exp,
+    deposits: dep,
+    bankDeposits,
+    cashDeposits,
     totals: {
       ...salesSplit,
       sales: salesSplit.totalSales,
       recovery: roundMoney(rec.reduce((s, r) => s + Number(r.amount || 0), 0)),
       expense: roundMoney(exp.reduce((s, r) => s + Number(r.amount || 0), 0)),
+      deposits: roundMoney(dep.reduce((s, r) => s + Number(r.amount || 0), 0)),
+      bankDeposits: roundMoney(bankDeposits.reduce((s, r) => s + Number(r.amount || 0), 0)),
+      cashDeposits: roundMoney(cashDeposits.reduce((s, r) => s + Number(r.amount || 0), 0)),
     },
   };
 }

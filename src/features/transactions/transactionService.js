@@ -189,6 +189,51 @@ export async function confirmCashSaleBank(transactionId, confirmedBy) {
   });
 }
 
+/**
+ * Reject a pending bank/POS cash sale:
+ * - mark sale as rejected (stays visible on accounts)
+ * - reverse salesman bankInHand (payment never cleared)
+ * Does not touch office balances (money never reached office).
+ * Does not change client udhar (cash sale never hit credit balance).
+ */
+export async function rejectCashSaleBank(transactionId, reason, rejectedBy) {
+  const db = requireDb();
+  await runTransaction(db, async (tx) => {
+    const txnRef = doc(db, 'transactions', transactionId);
+    const txnSnap = await tx.get(txnRef);
+    if (!txnSnap.exists()) throw new Error('Sale not found.');
+    const txn = txnSnap.data();
+    if (txn.paymentType !== 'cash' || txn.cashMode !== 'bank') {
+      throw new Error('Only bank/POS cash sales can be rejected this way.');
+    }
+    if (txn.bankStatus === 'confirmed') {
+      throw new Error('Already confirmed — cannot reject.');
+    }
+    if (txn.bankStatus === 'rejected') throw new Error('Already rejected.');
+
+    const amount = roundMoney(txn.netAmount);
+    const salesmanRef = doc(db, 'salesmen', txn.salesmanId);
+    const salesmanSnap = await tx.get(salesmanRef);
+    if (!salesmanSnap.exists()) throw new Error('Salesman not found.');
+    const salesman = salesmanSnap.data();
+    const bank = Number(salesman.bankInHand || 0);
+    if (amount > bank + 0.001) {
+      throw new Error(`Salesman bank balance (${bank}) is less than this sale.`);
+    }
+
+    tx.update(salesmanRef, {
+      bankInHand: roundMoney(bank - amount),
+      updatedAt: serverTimestamp(),
+    });
+    tx.update(txnRef, {
+      bankStatus: 'rejected',
+      rejectReason: (reason || '').trim(),
+      bankRejectedBy: rejectedBy || null,
+      bankRejectedAt: serverTimestamp(),
+    });
+  });
+}
+
 export async function getTransactionById(id) {
   return docToEntity(await getDoc(doc(requireDb(), 'transactions', id)));
 }

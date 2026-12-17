@@ -19,7 +19,6 @@ import { getSalesmen } from '../../salesmen/salesmenService';
 import {
   addCommissionAdjustment,
   addCommissionRule,
-  generateCommission,
   getCommissionRules,
   getCommissions,
   recordCommissionPayment,
@@ -34,7 +33,6 @@ export function CommissionsPage() {
   const [salesmen, setSalesmen] = useState([]);
   const [loading, setLoading] = useState(true);
   const [ruleOpen, setRuleOpen] = useState(false);
-  const [genOpen, setGenOpen] = useState(false);
   const [detail, setDetail] = useState(null);
   const [ruleForm, setRuleForm] = useState({
     salesmanId: 'default',
@@ -43,7 +41,6 @@ export function CommissionsPage() {
     rate: '',
     effectiveFrom: todayKey(),
   });
-  const [gen, setGen] = useState({ salesmanId: '', periodStart: todayKey().slice(0, 8) + '01', periodEnd: todayKey() });
   const [pay, setPay] = useState('');
   const [adj, setAdj] = useState({ amount: '', reason: '' });
 
@@ -67,14 +64,11 @@ export function CommissionsPage() {
     <div>
       <PageHeader
         title="Commissions"
-        subtitle="Formula is configurable — set rules, then generate a run per period. Rates are not assumed."
+        subtitle="Open a run → Pay commission. Remaining balance updates as you pay."
         actions={
-          <>
-            <Button variant="secondary" onClick={() => setRuleOpen(true)}>
-              Add rule
-            </Button>
-            <Button onClick={() => setGenOpen(true)}>Generate commission</Button>
-          </>
+          <Button variant="secondary" onClick={() => setRuleOpen(true)}>
+            Add rule
+          </Button>
         }
       />
       <Tabs
@@ -186,55 +180,6 @@ export function CommissionsPage() {
             }}
           >
             Save rule
-          </Button>
-        </div>
-      </Modal>
-
-      <Modal open={genOpen} onClose={() => setGenOpen(false)} title="Generate commission">
-        <div className="space-y-3">
-          <SearchableSelect
-            label="Salesman"
-            value={gen.salesmanId}
-            onChange={(id) => setGen({ ...gen, salesmanId: id })}
-            options={salesmen.map((s) => ({ value: s.id, label: s.name }))}
-          />
-          <Input
-            label="Period start"
-            type="date"
-            value={gen.periodStart}
-            onChange={(e) => setGen({ ...gen, periodStart: e.target.value })}
-          />
-          <Input
-            label="Period end"
-            type="date"
-            value={gen.periodEnd}
-            onChange={(e) => setGen({ ...gen, periodEnd: e.target.value })}
-          />
-          <p className="text-xs text-ink-500">
-            Uses the latest matching rule. If the salesman has an advance balance, it is auto-deducted
-            from earned commission (e.g. 10k commission − 5k advance = 5k remaining to pay).
-          </p>
-          <Button
-            className="w-full"
-            onClick={async () => {
-              try {
-                const man = salesmen.find((s) => s.id === gen.salesmanId);
-                const result = await generateCommission(
-                  { ...gen, salesmanName: man?.name },
-                  profile?.email,
-                );
-                const adj = result.advanceApplied
-                  ? ` Advance ${formatCurrency(result.advanceApplied)} adjusted.`
-                  : '';
-                toast(`Commission generated.${adj}`, 'success');
-                setGenOpen(false);
-                reload();
-              } catch (err) {
-                toast(err.message, 'danger');
-              }
-            }}
-          >
-            Generate
           </Button>
         </div>
       </Modal>

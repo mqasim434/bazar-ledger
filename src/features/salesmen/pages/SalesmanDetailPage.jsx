@@ -19,6 +19,10 @@ import {
 import { useDateRangeFilter } from '../../../hooks/useDateRangeFilter';
 import { useToast } from '../../../hooks/useToast';
 import { formatCurrency, formatDate, formatYards, todayKey } from '../../../utils/formatters';
+import {
+  alignRemainingToCurrent,
+  withRunningClientRemaining,
+} from '../../../utils/ledgerRemaining';
 import { getClientsBySalesman } from '../../clients/clientsService';
 import { getCommissions } from '../../commissions/commissionService';
 import { getSalesmanExpenses } from '../../expenses/expenseService';
@@ -88,18 +92,29 @@ export function SalesmanDetailPage() {
   const ledgerRows = useMemo(() => {
     const sales = txns
       .filter((r) => inRange(r.date))
-      .map((r) => ({
-        id: `sale-${r.id}`,
-        kind: 'sale',
-        date: r.date,
-        clientId: r.clientId,
-        clientName: r.clientName,
-        detail: `${r.itemName}${Number(r.discountAmount) > 0 ? ` · disc ${formatCurrency(r.discountAmount)}` : ''}`,
-        amount: Number(r.netAmount || 0),
-        payLabel: r.paymentType,
-        status: r.bankStatus || r.status,
-        raw: r,
-      }));
+      .map((r) => {
+        let detail = r.itemName || 'Sale';
+        if (Number(r.discountAmount) > 0) detail += ` · disc ${formatCurrency(r.discountAmount)}`;
+        if (r.bankStatus === 'rejected') {
+          detail += ` · rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`;
+        } else if (r.paymentType === 'cash' && r.cashMode === 'bank' && r.bankStatus === 'pending') {
+          detail += ' · bank pending';
+        }
+        if (r.notes) detail += ` · ${r.notes}`;
+        return {
+          id: `sale-${r.id}`,
+          kind: 'sale',
+          date: r.date,
+          clientId: r.clientId,
+          clientName: r.clientName,
+          detail,
+          amount: Number(r.netAmount || 0),
+          paymentType: r.paymentType,
+          payLabel: r.paymentType,
+          status: r.bankStatus || r.status,
+          raw: r,
+        };
+      });
     const recoveries = recs
       .filter((r) => inRange(r.date))
       .map((r) => ({
@@ -112,9 +127,10 @@ export function SalesmanDetailPage() {
           r.bankStatus === 'rejected'
             ? `Rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`
             : r.paymentMode === 'bank' && r.bankStatus === 'pending'
-              ? 'Bank · pending office'
+              ? `Bank · pending office${r.notes ? ` · ${r.notes}` : ''}`
               : `Recovery · ${r.paymentMode || 'cash'}${r.notes ? ` · ${r.notes}` : ''}`,
         amount: Number(r.amount || 0),
+        paymentType: 'recovery',
         payLabel: r.paymentMode || 'cash',
         status: r.bankStatus || 'ok',
         raw: r,
@@ -129,6 +145,7 @@ export function SalesmanDetailPage() {
         clientName: r.clientName,
         detail: `${r.itemName} · ${formatYards(r.yardsReturned)} · ${r.status}`,
         amount: Number(r.refundAmount || 0),
+        paymentType: 'return',
         payLabel: 'return',
         status: r.status,
         raw: r,
@@ -146,8 +163,21 @@ export function SalesmanDetailPage() {
       if (byDate) return byDate;
       return String(b.id).localeCompare(String(a.id));
     });
-    return rows;
-  }, [txns, recs, rets, inRange, ledgerKind]);
+
+    const byClient = new Map();
+    for (const r of rows) {
+      const key = r.clientId || '_';
+      if (!byClient.has(key)) byClient.set(key, []);
+      byClient.get(key).push(r);
+    }
+    const remainingById = new Map();
+    for (const [cid, list] of byClient) {
+      const withRun = withRunningClientRemaining(list);
+      const aligned = alignRemainingToCurrent(withRun, balanceByClientId[cid] ?? 0);
+      for (const r of aligned) remainingById.set(r.id, r.remaining);
+    }
+    return rows.map((r) => ({ ...r, remaining: remainingById.get(r.id) ?? null }));
+  }, [txns, recs, rets, inRange, ledgerKind, balanceByClientId]);
 
   async function reload() {
     const s = await getSalesmanById(id);
@@ -365,7 +395,7 @@ export function SalesmanDetailPage() {
                 New recovery
               </Button>
               <p className="w-full text-xs text-ink-500 sm:w-auto sm:ml-auto">
-                Remaining = client ka current udhar balance (maal − recovery)
+                Remaining = shop udhar after that row (running)
               </p>
             </div>
             <Table
@@ -418,15 +448,14 @@ export function SalesmanDetailPage() {
                 {
                   key: 'remaining',
                   header: 'Remaining',
-                  render: (r) => {
-                    const bal = balanceByClientId[r.clientId];
-                    if (bal == null) return '—';
-                    return (
-                      <span className={bal > 0 ? 'font-medium text-danger' : 'text-success'}>
-                        {formatCurrency(bal)}
+                  render: (r) =>
+                    r.remaining == null ? (
+                      '—'
+                    ) : (
+                      <span className={Number(r.remaining) > 0 ? 'font-medium text-danger' : 'text-success'}>
+                        {formatCurrency(r.remaining)}
                       </span>
-                    );
-                  },
+                    ),
                 },
               ]}
             />

@@ -22,7 +22,12 @@ import { getRecoveries } from '../../recoveries/recoveryService';
 import { getReturns } from '../../returns/returnService';
 import { getSalesmen } from '../../salesmen/salesmenService';
 import { SaleForm } from '../components/SaleForm';
-import { confirmCashSaleBank, getTransactions, markReceiptSent } from '../transactionService';
+import {
+  confirmCashSaleBank,
+  getTransactions,
+  markReceiptSent,
+  rejectCashSaleBank,
+} from '../transactionService';
 import { ReturnForm } from '../../returns/components/ReturnForm';
 
 const KIND_TABS = [
@@ -87,21 +92,30 @@ export function TransactionsListPage() {
     const matchParty = (row) =>
       (!clientId || row.clientId === clientId) && (!salesmanId || row.salesmanId === salesmanId);
 
-    const saleRows = sales.filter((r) => inRange(r.date) && matchParty(r)).map((r) => ({
-      id: `sale-${r.id}`,
-      rawId: r.id,
-      kind: r.paymentType === 'cash' ? 'cash' : 'credit',
-      date: r.date,
-      clientId: r.clientId,
-      clientName: r.clientName,
-      salesmanName: r.salesmanName,
-      detail: `${r.itemName} · ${formatYards(r.yards)}${Number(r.discountAmount) > 0 ? ` · disc ${formatCurrency(r.discountAmount)}` : ''}`,
-      amount: Number(r.netAmount || 0),
-      discountAmount: Number(r.discountAmount || 0),
-      payLabel: r.paymentType === 'cash' ? (r.cashMode === 'bank' ? 'cash·bank' : 'cash') : 'credit',
-      status: r.bankStatus || r.status || 'active',
-      raw: r,
-    }));
+    const saleRows = sales.filter((r) => inRange(r.date) && matchParty(r)).map((r) => {
+      const rejected = r.bankStatus === 'rejected';
+      const pendingBank = r.paymentType === 'cash' && r.cashMode === 'bank' && r.bankStatus === 'pending';
+      let detail = `${r.itemName} · ${formatYards(r.yards)}`;
+      if (Number(r.discountAmount) > 0) detail += ` · disc ${formatCurrency(r.discountAmount)}`;
+      if (rejected) detail += ` · rejected${r.rejectReason ? ` · ${r.rejectReason}` : ''}`;
+      else if (pendingBank) detail += ' · bank pending';
+      if (r.notes) detail += ` · ${r.notes}`;
+      return {
+        id: `sale-${r.id}`,
+        rawId: r.id,
+        kind: r.paymentType === 'cash' ? 'cash' : 'credit',
+        date: r.date,
+        clientId: r.clientId,
+        clientName: r.clientName,
+        salesmanName: r.salesmanName,
+        detail,
+        amount: Number(r.netAmount || 0),
+        discountAmount: Number(r.discountAmount || 0),
+        payLabel: r.paymentType === 'cash' ? (r.cashMode === 'bank' ? 'cash·bank' : 'cash') : 'credit',
+        status: r.bankStatus || r.status || 'active',
+        raw: r,
+      };
+    });
 
     const recoveryRows = recoveries.filter((r) => inRange(r.date) && matchParty(r)).map((r) => ({
       id: `rec-${r.id}`,
@@ -322,20 +336,39 @@ export function TransactionsListPage() {
                         r.kind === 'cash' &&
                         r.raw.cashMode === 'bank' &&
                         r.raw.bankStatus === 'pending' && (
-                          <Button
-                            size="sm"
-                            onClick={async () => {
-                              try {
-                                await confirmCashSaleBank(r.rawId, profile?.email);
-                                toast('Cash sale bank confirmed → office bank', 'success');
-                                reload();
-                              } catch (err) {
-                                toast(err.message, 'danger');
-                              }
-                            }}
-                          >
-                            Confirm bank
-                          </Button>
+                          <>
+                            <Button
+                              size="sm"
+                              onClick={async () => {
+                                try {
+                                  await confirmCashSaleBank(r.rawId, profile?.email);
+                                  toast('Cash sale bank confirmed → office bank', 'success');
+                                  reload();
+                                } catch (err) {
+                                  toast(err.message, 'danger');
+                                }
+                              }}
+                            >
+                              Confirm bank
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={async () => {
+                                const reason = window.prompt('Reject reason (optional)');
+                                if (reason === null) return;
+                                try {
+                                  await rejectCashSaleBank(r.rawId, reason, profile?.email);
+                                  toast('Rejected — salesman bank reversed', 'success');
+                                  reload();
+                                } catch (err) {
+                                  toast(err.message, 'danger');
+                                }
+                              }}
+                            >
+                              Reject
+                            </Button>
+                          </>
                         )}
                     </>
                   )}
